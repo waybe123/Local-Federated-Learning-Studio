@@ -1,0 +1,80 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Local Federated Learning Studio</title>
+<style>:root{--a:#E11D48;--s:#FB7185;--bg:#1B1015;--panel:#2C1921;--line:#512C3A;--text:#FFF1F2;color-scheme:dark}*{box-sizing:border-box}body{background:var(--bg);color:var(--text);margin:0;font:15px/1.5 Segoe UI,sans-serif}header,nav,.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{padding:18px 3%;border-bottom:1px solid var(--line);font-weight:650;font-size:19px}header b{font-size:32px;color:var(--a)}small,summary,h3{color:var(--s);font-weight:600}h3,small{letter-spacing:1.6px;font-size:12px;text-transform:uppercase}h1,h2,h3{margin:4px 0 14px}button,input,select,textarea{max-width:100%;border-radius:7px;padding:9px 12px;background:var(--bg);border:1px solid var(--line);color:inherit;font:inherit}button,summary{cursor:pointer}button:hover,:focus-visible{outline:2px solid var(--s)}button.primary{background:var(--a);color:var(--bg);font-weight:700}input,select{width:100%}input[type=checkbox]{width:auto}label{display:block;font-size:13px;color:var(--s)}section,details,aside{background:var(--panel);padding:20px;border:1px solid var(--line);border-radius:14px;min-width:0}details{margin-top:12px}main{margin:22px 3%}pre{overflow:auto;max-height:380px;white-space:pre-wrap;overflow-wrap:anywhere}#config{display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:10px;margin-bottom:18px}#status{margin-left:auto;font:14px Consolas;color:var(--s)}progress{width:100%;accent-color:var(--a)}table{border-collapse:collapse;width:100%;font:14px Consolas}td,th{text-align:left;border-bottom:1px solid var(--line);padding:9px}th{color:var(--s)}.scroll{overflow:auto;max-height:420px}#err{color:var(--s);margin:0 3%}svg{width:100%}dialog{background:var(--panel);color:inherit;border:1px solid var(--line);width:min(900px,95%)}nav>div{margin-right:auto}nav select{width:auto}.ops{display:grid;grid-template-columns:245px 1fr 270px;gap:16px;margin:10px 0}.primary{color:white!important}#network{background:radial-gradient(circle at center,var(--panel),var(--bg))}#fleet{max-height:230px;overflow:auto}#fleet button{width:100%;font-size:13px;text-align:left;margin-bottom:4px}#inspect{margin-top:15px;max-height:310px;overflow:auto;font:13px Consolas}#inspect progress{float:right;height:9px;width:65%}#inspect div{margin:8px 0}.picked{border-color:var(--s);color:var(--s)}#acc{font:700 42px Consolas;color:var(--s)}#live{margin-left:auto}#config{margin-top:15px}circle{cursor:pointer}#map{max-height:520px}aside h3{margin-top:12px}@media(max-width:950px){.ops{display:block}}</style>
+<header><b>✣</b>Local Federated Learning Studio<span id=status>Local session</span><button onclick="archive()">History & export</button><button onclick="api('quit').then(() => document.body.textContent='Session closed')">Exit</button></header><div id=err role=alert></div><main><nav><div><small>Single-machine simulation</small><h1>Federated network</h1></div><select id=dataset onchange="data=JSON.stringify({dataset:this.value});preview()"><option>Digits</option><option>Iris</option></select><input hidden type=file id=input onchange="this.files[0].text().then(t=>data=t)"><button onclick="$('input').click()">Load CSV</button><button onclick="preview()">Partition data</button><button id=start class=primary onclick="start()">Start rounds</button><button onclick="api('stop')">Stop</button></nav>
+<div class=ops><aside><h3>Client fleet</h3><div id=fleet></div><div id=inspect></div></aside>
+<section id=network><div class=row><small id=phase>Coordinator</small><span id=live>Standby</span></div><svg id=map viewBox="0 0 580 465"></svg><progress id=progress value=0 max=1></progress><small id=foot>Choose a client to inspect its data</small></section>
+<aside><h3>Global evaluation</h3><h1 id=acc>—</h1><div id=curve></div><small>Cross-entropy loss</small><div id=loss></div><h3>Estimated transfer</h3><h2 id=bytes>0 bytes</h2><div id=cost></div><div id=summary></div></aside></div>
+<details open><summary>Simulation settings</summary><div id=config></div></details>
+<details><summary>Client overrides · JSON</summary><p>Use client numbers starting at 1. Probability zero disables participation. Latency is simulated per direction.</p><textarea rows=4 cols=100 placeholder='{"1":{"probability":0.8,"epochs":2,"batch":16,"latencyMs":100}}' oninput="nodes=this.value"></textarea></details>
+<details open><summary>Model comparison · current session</summary><div class=scroll id=compare></div></details>
+<details><summary>Aggregation inspector · local performance</summary><pre id=records></pre></details>
+<p>Local simulation only. Updates can reveal information. No secure aggregation or differential privacy.</p></main>
+<dialog id=dialog><button onclick="$('dialog').close()">Close</button><h2>Experiment history</h2><div id=archive></div><div id=files></div><pre id=info></pre></dialog>
+<script>
+const $=id=>document.getElementById(id), spec={"algorithm":["FedAvg","FedProx","Centralized","Local-only"],"partition":["IID","Dirichlet","Label skew","Unequal"],"model":["MLP","Logistic","CNN"],"clients":5,"rounds":10,"fraction":1,"epochs":1,"lr":0.1,"batch":32,"mu":0.1,"alpha":0.3,"seed":42,"testSplit":0.2,"sampleCap":0,"dropout":0,"latencyMs":0,"seconds":300,"target":"target","resume":""}, fmt=x=>typeof x=='number'?+x.toFixed(4):x, pretty=x=>JSON.stringify(x,(k,v)=>fmt(v),2)
+let data='',nodes='',last={},timer
+window.onunhandledrejection=e=>$('err').textContent=e.reason
+async function api(a,c={}){
+ let r=await fetch(location.href,{method:'POST',headers:{'X-Studio':'1'},body:JSON.stringify([a,c])})
+ if(a=='download')return r.blob()
+ let j=await r.json();if(j.problem)throw Error(j.problem);return j
+}
+for(let [k,v] of Object.entries(spec)){
+ let l=document.createElement('label');l.textContent=k.replace(/([A-Z])/g,' $1').replace(/^./,s=>s.toUpperCase())
+ let i=document.createElement(Array.isArray(v)?'select':'input');i.id='c'+k
+ if(Array.isArray(v))for(let x of v)i.add(new Option(x,x))
+ else {i.type=typeof v=='boolean'?'checkbox':typeof v=='number'?'number':'text';i.value=v;i.step='any'}
+ l.append(i);$('config').append(l)
+}
+function cfg(){let c={data,nodes};for(let k in spec){let i=$('c'+k);c[k]=i.type=='checkbox'?i.checked:i.type=='number'?+i.value:i.value}return c}
+async function start(){ $('err').textContent='';await api('start',cfg());clearTimeout(timer);timer=setTimeout(poll,120)}
+async function poll(){let s=await api('state');last=s
+$('status').textContent=(s.status||'Ready')+'   /   '+s.ram+' MB   /   CPU '+s.cpuUsage+'%'
+if(s.error)$('err').textContent=s.error
+if(s.busy)timer=setTimeout(poll,280)
+if(s.config)render(s)}
+async function archive(){
+ $('dialog').showModal();$('archive').replaceChildren()
+ for(let id of await api('history')){
+ let b=document.createElement('button');b.textContent=id;b.onclick=async()=>{
+ $('files').replaceChildren()
+ for(let file of await api('files',{id})){
+ let a=document.createElement('button');a.textContent=file;a.onclick=async()=>{let t=document.createElement('a');t.download=file;t.href=URL.createObjectURL(await api('download',{id,file}));t.click()};$('files').append(a)}
+ let s=JSON.parse(await (await api('download',{id,file:'results.json'})).text());$('info').textContent=pretty(s)
+ };$('archive').append(b)}
+}
+function chart(el,series){let v=series.flat();if(!v.length)return;let lo=Math.min(...v),hi=Math.max(...v)
+ $(el).innerHTML='<svg viewBox="0 0 500 110">'+series.map((a,j)=>'<polyline fill="none" stroke="var(--'+(j?'s':'a')+')" stroke-width="3" points="'+a.map((v,i)=>(5+490*i/Math.max(1,a.length-1))+','+(102-94*(v-lo)/(hi-lo||1))).join(' ')+'"/>').join('')+'</svg>'+fmt(lo)+' — '+fmt(hi)}
+function table(el,rows){let t=document.createElement('table');for(let [i,r] of rows.entries()){let tr=t.insertRow();for(let x of r){let td=document.createElement(i?'td':'th');td.textContent=fmt(x);tr.append(td)}}$(el).replaceChildren(t)}
+let info,focusId=0,results=[]
+async function preview(){info=await api('preview',cfg());draw({})}
+function draw(s){
+ let parts=info.distribution,states=s.states||parts.map(x=>'Waiting'),n=states.length,svg=$('map'),central=s.config?.algorithm=='Centralized',local=s.config?.algorithm=='Local-only'
+ svg.replaceChildren();$('fleet').replaceChildren()
+ function shape(tag,atts,text){let a=document.createElementNS(svg.namespaceURI,tag);for(let k in atts)a.setAttribute(k,atts[k]);if(text)a.textContent=text;svg.append(a);return a}
+ function label(x,y,text,size=14){shape('text',{x,y,fill:'var(--text)','text-anchor':'middle','font-size':size,'pointer-events':'none'},text)}
+ for(let r of [100,182])shape('circle',{cx:290,cy:232,r,stroke:'var(--line)',fill:'none','stroke-dasharray':'4 6'})
+ let select=i=>{focusId=i;draw(s)}
+ states.forEach((state,i)=>{
+ let a=i*2*Math.PI/n-Math.PI/2,x=290+210*Math.cos(a),y=232+174*Math.sin(a)
+ let active=['Receiving','Training','Sending','Aggregating'].includes(state)
+ if(!local)shape('line',{x1:290,y1:232,x2:x,y2:y,stroke:active?'var(--s)':'var(--a)','stroke-width':active?4:1.6,'stroke-dasharray':state=='Unavailable'?'4 5':'none'})
+ let el=shape('circle',{cx:x,cy:y,r:Math.min(32,420/n),stroke:i==focusId?'var(--s)':'var(--a)','stroke-width':i==focusId?4:1,fill:active?'var(--a)':'var(--panel)'})
+ el.onclick=()=>select(i);label(x,y+5,'C'+(i+1));if(n<=10)label(x,y+48,state,12)
+ let b=document.createElement('button');b.className=i==focusId?'picked':'';b.textContent='C'+(i+1)+'   /   '+(central?parts.flat():parts[i]).reduce((a,b)=>a+b)+' rows · '+state;b.onclick=()=>select(i);$('fleet').append(b)
+ })
+ shape('circle',{cx:290,cy:232,r:72,fill:'var(--panel)',stroke:'var(--a)','stroke-width':5});label(290,227,local?'Independent':central?'Centralized':'Coordinator',17);label(290,250,s.config?.algorithm||cfg().algorithm,12)
+ let counts=parts[focusId]||parts[0];$('inspect').innerHTML='<h3>Label counts · C'+(focusId+1)+'</h3>'
+ counts.forEach((v,i)=>{let l=document.createElement('div');l.textContent=info.labels[i]+'   /   '+v;let p=document.createElement('progress');p.value=v;p.max=Math.max(...counts);l.append(p);$('inspect').append(l)})
+ $('foot').textContent=info.features+' features   /   '+info.test+' test rows   /   '+n+' workers'
+}
+function render(s){if(!s.info)return;info=s.info;draw(s);let h=s.history||[],v=h.at(-1)
+ $('phase').textContent=s.config.partition+'   /   '+s.config.model;$('live').textContent='Round '+s.round+' of '+s.config.rounds;$('progress').value=h.length/s.config.rounds
+ if(!v)return
+ $('acc').textContent=(v.accuracy*100).toFixed(2)+'%';$('summary').textContent='Macro F1 '+fmt(v.F1)+' · '+v.steps+' steps'
+ for(let [id,key] of [['curve','accuracy'],['loss','loss'],['cost','bytes']])chart(id,[h.map(r=>r[key])])
+ $('bytes').textContent=v.bytes.toLocaleString()+' bytes'
+ $('records').textContent=pretty(h)
+ if(!s.busy&&s.metrics){results.push([s.config.algorithm,s.config.partition,v.accuracy,v.F1,v.steps,s.trainingSeconds,v.bytes]);table('compare',[['Mode','Partition','Accuracy','F1','Steps','Seconds','Bytes'],...results])}}
+preview()
+</script></html>
